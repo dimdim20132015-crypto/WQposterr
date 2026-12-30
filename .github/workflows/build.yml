@@ -1,0 +1,84 @@
+name: WQ Poster iOS IPA Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wqposter-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check uploaded archive
+        run: |
+          test -s WQPoster-apply-integration.zip
+          unzip -t WQPoster-apply-integration.zip
+
+      - name: Extract project
+        run: |
+          mkdir -p source
+          unzip -q WQPoster-apply-integration.zip -d source
+
+          test -f source/WQPoster.xcodeproj/project.pbxproj
+          test -f source/tools/build_ipa.sh
+          test -d source/WQPoster
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Run project tests
+        working-directory: source
+        run: |
+          python3 -m unittest discover -s tests -v
+
+      - name: Check Swift syntax
+        working-directory: source
+        run: |
+          find WQPoster -name "*.swift" -print0 |
+            xargs -0 swiftc -frontend -parse
+
+      - name: Build IPA
+        working-directory: source
+        run: |
+          chmod +x tools/build_ipa.sh
+          sh tools/build_ipa.sh
+
+      - name: Verify IPA
+        run: |
+          test -s source/build/WQPoster.ipa
+          unzip -t source/build/WQPoster.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WQPoster-unsigned-IPA
+          path: source/build/WQPoster.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload logs if build fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WQPoster-build-debug
+          path: |
+            source/build/
+          if-no-files-found: ignore
+          retention-days: 7
